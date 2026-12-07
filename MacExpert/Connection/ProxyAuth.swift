@@ -95,6 +95,12 @@ enum ProxyAuth {
         // same plain request can never work.
         if status == 400, !allowsCredentials(request.url) { return .serverExpectsTLS }
         if let code, untrustedCertificateCodes.contains(code) { return .certificateUntrusted }
+        // TLS handshake failed outright (-1200). With Use TLS on, the usual
+        // cause is a port that speaks plain HTTP (spe-remote without the
+        // proxy), and retrying the same handshake can't fix that.
+        if code == NSURLErrorSecureConnectionFailed, allowsCredentials(request.url) {
+            return .tlsHandshakeFailed
+        }
         return nil
     }
 
@@ -123,6 +129,9 @@ enum ProxyError: LocalizedError, Equatable {
     case forbidden
     /// The proxy's certificate isn't trusted by the system.
     case certificateUntrusted
+    /// `wss://` handshake failed (NSURLErrorSecureConnectionFailed, -1200),
+    /// typically because the port doesn't speak TLS.
+    case tlsHandshakeFailed
     /// 400 to a plain ws:// upgrade: the port speaks TLS.
     case serverExpectsTLS
 
@@ -138,6 +147,8 @@ enum ProxyError: LocalizedError, Equatable {
             "Proxy refused the connection (HTTP 403)."
         case .certificateUntrusted:
             "Proxy TLS certificate not trusted — trust the Shack CA in Keychain Access, then Connect."
+        case .tlsHandshakeFailed:
+            "Secure connection failed — the server may not use TLS on this port. Turn off Use TLS (wss) or check the port, then Connect."
         case .serverExpectsTLS:
             "The server expects TLS (it answered HTTP 400 to a plain ws:// connection). Turn on Use TLS (wss), then Connect."
         }

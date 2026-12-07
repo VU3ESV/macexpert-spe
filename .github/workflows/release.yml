@@ -1,7 +1,11 @@
 name: Release
-# VU3ESV fork release policy: every PR merged into main cuts a release,
-# the latest vX.Y.Z tag with its patch bumped, built, Developer-ID signed,
-# notarized and published by the same release.sh used for local releases.
+# VU3ESV fork release policy: the fork releases upstream's version numbers.
+# A release is tagged with the newest upstream (vu2cpl) vX.Y.Z tag that is
+# already in the fork's history, i.e. the upstream release the fork last
+# synced. It is cut once per upstream version, by the first merged PR after
+# a sync brings a new one in; PRs merged while the fork already has that tag
+# don't release. Built, Developer-ID signed, notarized and published by the
+# same release.sh used for local releases.
 #
 # Upstream (vu2cpl) removed its CI release on 2026-06-28: that repo has no
 # signing secrets, so CI could only make ad-hoc builds whose embedded
@@ -19,7 +23,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: "Version to release (vX.Y.Z). Empty = bump the latest tag's patch."
+        description: "Version to release (vX.Y.Z). Empty = the newest upstream tag in main's history."
         required: false
 
 permissions:
@@ -37,8 +41,13 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      skip: ${{ steps.decide.outputs.skip }}
+      skip: ${{ steps.decide.outputs.skip == 'true' || steps.ver.outputs.skip == 'true' }}
+      tag: ${{ steps.ver.outputs.tag }}
     steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0  # history + the fork's tags
+
       - id: decide
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,6 +75,36 @@ jobs:
           [ "$skip" = true ] && echo "Docs-only PR: no release."
           echo "skip=$skip" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve version (upstream's)
+        id: ver
+        if: steps.decide.outputs.skip != 'true'
+        env:
+          WANT: ${{ inputs.version }}
+          UPSTREAM: https://github.com/vu2cpl/macexpert-spe.git
+        run: |
+          set -euo pipefail
+          if [ -n "${WANT:-}" ]; then
+            next="$WANT"
+          else
+            # Upstream's tags go to their own namespace: the fork's tag of the
+            # same name points at a different (merge) commit.
+            git fetch --no-tags --quiet "$UPSTREAM" '+refs/tags/v*:refs/upstream-tags/v*'
+            next=""
+            for t in $(git for-each-ref --format='%(refname:lstrip=2)' refs/upstream-tags \
+                         | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -rV); do
+              if git merge-base --is-ancestor "refs/upstream-tags/$t" HEAD; then next="$t"; break; fi
+            done
+            [ -n "$next" ] || { echo "::error::no upstream vX.Y.Z tag in main's history"; exit 1; }
+          fi
+          [[ "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$next'"; exit 1; }
+          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
+            if [ -n "${WANT:-}" ]; then echo "::error::tag $next already exists"; exit 1; fi
+            echo "Fork already released $next (upstream's latest in main): no release until the next upstream sync."
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
+          echo "Releasing $next (upstream's version)"
+
   release:
     needs: gate
     if: needs.gate.outputs.skip != 'true'
@@ -74,34 +113,13 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0  # all tags, to find the latest version
+          fetch-depth: 0  # release.sh tags and pushes
 
       - name: Use latest Xcode
         run: sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
 
       - name: Install xcodegen
         run: brew list xcodegen >/dev/null 2>&1 || brew install xcodegen
-
-      - name: Resolve version
-        id: ver
-        env:
-          WANT: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          if [ -n "${WANT:-}" ]; then
-            next="$WANT"
-          else
-            # Strict vX.Y.Z only (ignores strays such as vv0.1.2).
-            latest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
-            IFS=. read -r maj min pat <<< "${latest:-v0.0.0}"
-            next="${maj}.${min}.$((pat + 1))"
-          fi
-          [[ "$next" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::bad version '$next'"; exit 1; }
-          if git rev-parse -q --verify "refs/tags/$next" >/dev/null; then
-            echo "::error::tag $next already exists"; exit 1
-          fi
-          echo "tag=$next" >> "$GITHUB_OUTPUT"
-          echo "Releasing $next (previous: ${latest:-none})"
 
       - name: Load Developer ID + notary credentials (temporary keychain)
         env:
@@ -136,7 +154,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          ./release.sh --tag "${{ steps.ver.outputs.tag }}" --push --notarize
+          ./release.sh --tag "${{ needs.gate.outputs.tag }}" --push --notarize
 
       - name: Remove the temporary keychain
         if: always()

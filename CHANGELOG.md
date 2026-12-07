@@ -4,26 +4,30 @@ All notable changes to **MacExpert** — a native macOS controller for SPE Exper
 (serial / WebSocket RCU) that also ships as an
 [Amateur Radio Suite](https://github.com/VU3ESV/AmateurRadioSuite) plugin. Format follows
 [Keep a Changelog](https://keepachangelog.com/). Upstream releases are cut locally with `release.sh`
-(tags `vX.Y.Z`). In the VU3ESV fork, every PR merged into `main` cuts a signed, notarized
-release in CI with the same script (patch bump of the fork's `v0.1.x` line). v2.0.4 – v2.0.9 are not itemised here; see the
+(tags `vX.Y.Z`). The VU3ESV fork releases the same version numbers as
+upstream: CI cuts a signed, notarized release with the same script, tagged with upstream's latest version, once per upstream sync. v2.0.4 – v2.0.9 are not itemised here; see the
 [GitHub releases](https://github.com/vu2cpl/macexpert-spe/releases).
 
-## [Unreleased]
+## [Unreleased] — VU3ESV fork only
 
-### Fixed
-- **The Suite plugin no longer flashes while it can't connect.** Each attempt reported
-  "connected" right after `resume()`, before the handshake, and retried every second because
-  `connect()` reset the backoff on every attempt. Now an attempt counts as connected only on the
-  server's first message, retries back off 1 → 2 → 4 → 8 → 16 s, and a plain `ws://` request
-  answered with HTTP 400 (a TLS port, e.g. the Caddy proxy) stops with "The server expects
-  TLS … turn on Use TLS (wss)" instead of retrying.
-- **Proxy login: a pasted password no longer keeps its trailing line break.** Save now drops
-  leading/trailing newlines and refuses other control characters. Before, a copy from a terminal
-  stored a wrong password in the shared `ShackProxy` Keychain item and every app got
-  "Proxy login rejected".
+### Changed
+- **Releases (VU3ESV fork) follow upstream's version numbers.** `.github/workflows/release.yml`
+  tags the release with the newest upstream `vX.Y.Z` tag already in the fork's history (v2.0.13 after
+  this sync; the fork's own `v0.1.x` line ends at v0.1.8). It releases once per upstream version: the
+  first merged, non-docs-only PR after a sync releases it, and PRs merged while the fork already has that
+  tag don't. It runs `./release.sh --tag … --push --notarize` with the repo's Developer ID + notary
+  secrets in a temporary keychain, so CI artifacts are signed, notarized and stapled like a local
+  release. *Run workflow* releases a given version on demand.
+- The update check looks at **VU3ESV/macexpert-spe** releases (the fork's own line).
+- `release.sh`: notarytool honours `NOTARY_KEYCHAIN`.
+
+## [2.0.13] — 2026-11-19
+Released 2026-11-19 as [v2.0.13](https://github.com/vu2cpl/macexpert-spe/releases/tag/v2.0.13):
+`MacExpert-2.0.13-macOS.{zip,dmg}` (universal, notarized + stapled), `MacExpert-2.0.13.radioplugin`
+and `SHA256SUMS`. All three PRs below (#10, #14, #15) are by Vinod VU3ESV.
 
 ### Added
-- **Connect through an authenticating TLS proxy.** A **Use TLS (wss)** checkbox next to the
+- **Connect through an authenticating TLS proxy** (#10, Vinod VU3ESV; this and the next four entries). A **Use TLS (wss)** checkbox next to the
   WebSocket host/port (persisted, default off) switches the URL to `wss://host:port/ws`, for
   spe-remote behind Caddy with TLS from a private CA and HTTP Basic auth. TLS relies on normal
   macOS trust (trust the CA in the login keychain) — no pinning, custom trust code or ATS
@@ -37,19 +41,64 @@ release in CI with the same script (patch bump of the fork's `v0.1.x` line). v2.
   never over plain `ws`/`http`, even when a login is stored. No `Origin` header is sent.
 - A refused upgrade stops auto-reconnect and shows why in the Connection panel: **Proxy login
   required** (401, no login stored), **Proxy login rejected** (401, login sent), a 401 over plain
-  `ws://`, **HTTP 403**, or an untrusted TLS certificate. The panel re-opens to show the error.
+  `ws://`, **HTTP 403**, an untrusted TLS certificate, or a TLS handshake that fails with **Use TLS**
+  on (`-1200`, usually a port that speaks plain HTTP; only when this connection never worked, so a
+  proxy restart mid-session still reconnects). The panel re-opens to show the error.
+- The Proxy login section says the login is **shared**: the LP-100A / LP-700 apps on the same Mac
+  read the same `ShackProxy` item, so **Save** and **Remove** change it for them too.
+
+### Fixed
+- **No flashing while a WebSocket connect fails** (#14, Vinod VU3ESV; this and the next entry). Each attempt reported "connected" right after
+  `resume()`, before the handshake, and retried every second because `connect()` reset the
+  backoff on every attempt. Now:
+  - an attempt counts as connected only on the server's first message;
+  - a failed attempt no longer reports "disconnected", so the status doesn't flip once a second;
+  - retries back off 1 → 2 → 4 → 8 → 16 s, and the backoff resets only on Connect or a successful
+    connection;
+  - a plain `ws://` request answered with HTTP 400 (a TLS port, e.g. a proxy) stops with "The server
+    expects TLS … turn on Use TLS (wss)" instead of retrying.
+- Reconnect attempts reuse the connection's `URLSession` instead of creating a new one each time
+  and never invalidating it; Disconnect still invalidates it.
+
+Follow-ups to the radio picker (#9), from the review (#15, Vinod VU3ESV):
+- **Apply waits for the Pi's settings.** In the RADIO sheet, Apply stays disabled until the `get_config` reply
+  has arrived, so a quick Apply can no longer save the placeholder `{"kind":"none"}`. It also stays disabled while
+  a field is invalid.
+- **No silent defaults.** Fields are checked with spe-remote's own rules: whole numbers in range for port, slice,
+  tune W, TRX and tune %; a hostname without spaces; a mode name. Problems are listed in the sheet. A non-numeric
+  field is no longer replaced by a default.
+- **Edits survive a config broadcast.** A `config_event` from another client no longer overwrites what's being
+  typed. The sheet says the settings changed on the Pi and offers **Reload**.
+- **"Not saved" is shown.** When the Pi applies a change live but can't write `config.yaml` (`persisted:false`),
+  the RADIO sheet and the Sweep panel say it reverts on restart.
+- **The Sweep headline names the actual RADIO_ERROR.** For example "No radio configured", "Radio settings refused",
+  "Radio change refused — tune running", "Radio change not saved"; "Radio not reachable" only for connect
+  failures. spe-remote broadcasts RADIO_ERROR to every client, so during a sweep an error no longer replaces the
+  sweep headline. A real rig failure ends the cycle with FAIL and its own message.
+- A new WebSocket connection starts with no radio config, so a previous server's config never stands in.
+
+## [2.0.12] — 2026-10-31
+Released 2026-10-31 as [v2.0.12](https://github.com/vu2cpl/macexpert-spe/releases/tag/v2.0.12):
+`MacExpert-2.0.12-macOS.{zip,dmg}` (universal, notarized + stapled), `MacExpert-2.0.12.radioplugin`
+and `SHA256SUMS`. All four PRs below are by Vinod VU3ESV.
+
+### Added
+- **Radio picker** (#9, Vinod VU3ESV): a **RADIO** button next to SWEEP chooses the rig that drives the
+  tune (None / FlexRadio / SunSDR over TCI) and edits its settings. They apply live on the Pi through
+  `get_config` / `set_radio_config` and persist to its `config.yaml`. The Sweep sheet now sends
+  `radio_connect` / `radio_disconnect`, and `RADIO_*` lifecycle phases are handled like `FLEX_*`.
+  Needs spe-remote v3.0.1 or later (v3.0.0 has no `radio_connect`).
 
 ### Changed
-- **Releases (VU3ESV fork): every PR merged into `main` cuts a release in CI.** The new
-  `.github/workflows/release.yml` bumps the patch of the latest `vX.Y.Z` tag and runs
-  `./release.sh --tag … --push --notarize` with the repo's Developer ID + notary secrets in a
-  temporary keychain, so CI artifacts are signed, notarized and stapled like a local release.
-  It triggers on push to `main` and releases only when the pushed commit belongs to a merged,
-  non-docs-only PR (direct pushes and `*.md`/`docs/**`/`LICENSE`-only PRs don't); *Run workflow*
-  releases on demand.
-- The update check now looks at **VU3ESV/macexpert-spe** releases (the fork's own line).
-- `release.sh`: notarytool honours `NOTARY_KEYCHAIN`, and stapling retries up to 4 times on
-  Apple CloudKit's transient errors (exit 65/68) instead of failing the release.
+- The `.radioplugin` reports the app's release version in `plugin.json` and the extension's
+  `Info.plist` (was always 1.0.0 / 1.0), so the Amateur Radio Suite can tell a new plugin from an old one.
+  `release.sh` stops if either isn't stamped (#13, Vinod VU3ESV).
+- `release.sh` retries `stapler staple` up to four times, 20 s apart, when Apple's CloudKit drops the
+  ticket fetch (exit 68) or hasn't published it yet (exit 65) (#12, Vinod VU3ESV).
+- CI runs on `macos-15`; GitHub retires the `macos-14` runner on 2026-11-02 (#11, Vinod VU3ESV).
+- RCU captures are now written to `~/Documents/Tech/MacExpert-captures/` (was `~/Documents/MacExpert-captures/`),
+  following the Documents folder reorganisation of 2026-10-30. Existing captures were moved there; the tools and
+  the fixture / reverse-engineering docs use the new path.
 
 ## [2.0.11] — 2026-10-09
 Released 2026-10-09 as [v2.0.11](https://github.com/vu2cpl/macexpert-spe/releases/tag/v2.0.11):

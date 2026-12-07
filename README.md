@@ -43,7 +43,7 @@ Full two-way mirror of the amp's LCD: cursor tracking, every sub-menu, per-band 
 ### ATU band sweep (WebSocket mode, requires a tune radio)
 - **Sweep panel** behind the **SWEEP** button in the controls row (next to TUNE / DISP / CAT / SET). Modal sheet with a band picker (160 / 80 / 60 / 40 / 30 / 20 / 17 / 15 / 12 / 10 / 6 m), live progress bar, and Stop button.
 - Drives the Pi-side orchestrator (spe-remote `tune_band:<band>`) which in turn drives the configured rig — a **FlexRadio** (SmartSDR) or a **SunSDR / ExpertSDR3** (TCI): sets the freq, sends the SPE TUNE keycode, waits for the front-panel TUNE LED (`RCUFrame.isTuneActive`, byte 4 bit 6), keys the carrier, watches the LED for ATU completion, cuts the carrier, steps to the next sub-band.
-- **Radio picker.** A **RADIO** button (next to SWEEP) opens a settings sheet to choose which rig drives the tune — None / FlexRadio / SunSDR (TCI) — and edit its host/port/etc. The choice applies live on the Pi (`get_config` / `set_radio_config`) and persists to its `config.yaml`; no restart. Refused while a tune is running. Contract: spe-remote `docs/CLIENT_RADIO_CONFIG.md`.
+- **Radio picker.** A **RADIO** button (next to SWEEP) opens a settings sheet to choose which rig drives the tune — None / FlexRadio / SunSDR (TCI) — and edit its host/port/etc. The choice applies live on the Pi (`get_config` / `set_radio_config`) and persists to its `config.yaml`; no restart. Refused while a tune is running. Apply waits until the Pi's current settings have arrived and checks every field with spe-remote's own rules. If the Pi can't save `config.yaml`, the sheet and the Sweep panel say the change reverts on restart. Contract: spe-remote `docs/CLIENT_RADIO_CONFIG.md`.
 - Sweeps the SPE manual's recommended in-amateur-band sub-band centers (`spe-remote/spe/spe_band_table.py`). 20m is 7 cycles, 80m is 25 cycles, etc.
 - Stop button works mid-cycle — the carrier-off lives in a `finally` block on the Pi side, so an abort always drops TX before exiting.
 - Operator's pre-sweep VFO freq + mode are snapshotted and restored at the end (VFO_SAVED → ... → VFO_RESTORED phase events).
@@ -72,7 +72,7 @@ Universal (arm64 + x86_64), Developer ID Application signed:
 
 [**Latest release →**](https://github.com/vu2cpl/macexpert-spe/releases/latest)
 
-Download `MacExpert-X.Y.Z-macOS.zip` (or the `.dmg`), unzip, drag `MacExpert.app` to `/Applications`, double-click. Current release: [**v2.0.11**](https://github.com/vu2cpl/macexpert-spe/releases/tag/v2.0.11) (2026-10-09). Skip v2.0.10: its files contain a stale (June 2026) binary without the update check. Each release also carries `MacExpert-X.Y.Z.radioplugin` for the Amateur Radio Suite and a `SHA256SUMS` file. The build is **Apple-notarized and stapled** so Gatekeeper accepts it on first launch with no warning.
+Download `MacExpert-X.Y.Z-macOS.zip` (or the `.dmg`), unzip, drag `MacExpert.app` to `/Applications`, double-click. Current release: [**v2.0.13**](https://github.com/vu2cpl/macexpert-spe/releases/tag/v2.0.13) (2026-11-19): optional connection through an authenticating TLS proxy (wss + login from the Keychain), no status flashing while a connect fails, and safer RADIO settings (Apply waits for the Pi's config, fields are checked, "not saved" is shown). Skip v2.0.10: its files contain a stale (June 2026) binary without the update check. Each release also carries `MacExpert-X.Y.Z.radioplugin` for the Amateur Radio Suite and a `SHA256SUMS` file. The build is **Apple-notarized and stapled** so Gatekeeper accepts it on first launch with no warning.
 
 ### Updates
 
@@ -112,9 +112,7 @@ It quits any running MacExpert first, `rsync --delete`s the bundle into `/Applic
 
 ### Cut a release (`release.sh`)
 
-**In this fork (VU3ESV), every PR merged into `main` cuts a release in CI**: `.github/workflows/release.yml` bumps the latest `vX.Y.Z` tag's patch and runs `./release.sh --tag … --push --notarize` with the repo's Developer ID + notary secrets loaded into a temporary keychain. Direct pushes and docs-only PRs (`*.md`, `docs/**`, `LICENSE`) don't release; *Actions ▸ Release ▸ Run workflow* releases on demand (optional version). Upstream releases are cut locally only, since its repo has no signing secrets.
-
-`release.sh` can also be run by hand. It builds the universal `.app` *with* the ExtensionKit plugin embedded, signs both inside-out with Developer ID + hardened runtime + secure timestamp, optionally notarizes and staples the `.app` and `.dmg`, and packages the `.radioplugin` (zip of `plugin.json` + the signed extension).
+Releases are cut locally — there is no GitHub Actions release workflow. `release.sh` builds the universal `.app` *with* the ExtensionKit plugin embedded, signs both inside-out with Developer ID + hardened runtime + secure timestamp, optionally notarizes and staples the `.app` and `.dmg`, and packages the `.radioplugin` (zip of `plugin.json` + the signed extension).
 
 ```bash
 ./release.sh                                  # build + sign → dist/{zip,dmg,radioplugin}
@@ -177,7 +175,7 @@ When spe-remote sits behind a reverse proxy (e.g. Caddy on the Pi) that adds TLS
 
 1. **Trust the proxy's CA.** Import the CA certificate (e.g. the private "Shack CA") into the **login** keychain in Keychain Access and set **Trust › Secure Sockets Layer (SSL)** to **Always Trust**. MacExpert relies on normal macOS trust — no pinning, no custom trust code, no ATS exceptions — so `wss://` works only once the system trusts the certificate. The certificate must name the host you type (an IP SAN for `192.168.86.43`, say).
 2. In the Connection panel (WebSocket mode) tick **Use TLS (wss)**. Plain `ws://` stays the default, so existing setups are unaffected.
-3. Under **Proxy login**, enter the username (default `operator`) and password and click **Save to Keychain**. It is stored as a generic password with service `ShackProxy` and account = the username (updated if one exists, else added); **Remove** deletes it. The indicator shows whether a login is stored; the stored password is never displayed. An item created beforehand works too:
+3. Under **Proxy login**, enter the username (default `operator`) and password and click **Save to Keychain**. It is stored as a generic password with service `ShackProxy` and account = the username (updated if one exists, else added); **Remove** deletes it. The login is **shared**: the LP-100A and LP-700 apps on the same Mac use the same `ShackProxy` item, so Save and Remove change it for them too. The indicator shows whether a login is stored; the stored password is never displayed. An item created beforehand works too:
    ```bash
    security add-generic-password -s ShackProxy -a operator -w   # prompts for the password
    ```
@@ -191,6 +189,7 @@ If the proxy refuses the upgrade, auto-reconnect stops and the Connection panel 
 - **Proxy login required — credentials are only sent over TLS** — a 401 over plain `ws://`; turn on Use TLS.
 - **Proxy refused the connection (HTTP 403)** — e.g. the proxy's Origin check.
 - **Proxy TLS certificate not trusted** — trust the CA as in step 1, then Connect.
+- **Secure connection failed** — with Use TLS on, the TLS handshake failed (`-1200`); usually the port speaks plain HTTP (spe-remote without the proxy). Turn off Use TLS or check the port.
 
 ### SETUP navigation
 
@@ -240,7 +239,7 @@ MacExpert/
 │   ├── SerialConnection.swift      # USB serial + RCU OFF/ON ticker
 │   ├── WebSocketConnection.swift   # WS client; binary frames → RCU
 │   ├── ProxyAuth.swift             # ws/wss URL, Basic-auth header rule (TLS only),
-│   │                               # 401/403/untrusted-cert → ProxyError
+│   │                               # 401/403/untrusted-cert/-1200 → ProxyError
 │   └── ProxyCredentialStore.swift  # Keychain "ShackProxy" login + in-memory cache
 ├── ViewModels/
 │   └── AmplifierViewModel.swift    # Observable state, frame handling,

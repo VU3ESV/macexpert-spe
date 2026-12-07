@@ -5,8 +5,8 @@ import SwiftUI
 /// Suite plugin target excludes them (Xcode/project.yml).
 extension UpdateChecker.Configuration {
     static let app = UpdateChecker.Configuration(
-        // VU3ESV fork: check the fork's own releases (v0.1.x line, multi-radio,
-        // Developer ID Y6FT52BKDA), not upstream's v2.x.
+        // VU3ESV fork: check the fork's own releases (upstream's version numbers, multi-radio,
+        // Developer ID Y6FT52BKDA), not upstream's builds.
         repository: "VU3ESV/macexpert-spe", appName: "MacExpert")
 }
 
