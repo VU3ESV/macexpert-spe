@@ -4,19 +4,20 @@ All notable changes to **MacExpert** — a native macOS controller for SPE Exper
 (serial / WebSocket RCU) that also ships as an
 [Amateur Radio Suite](https://github.com/VU3ESV/AmateurRadioSuite) plugin. Format follows
 [Keep a Changelog](https://keepachangelog.com/). Upstream releases are cut locally with `release.sh`
-(tags `vX.Y.Z`). In the VU3ESV fork, every PR merged into `main` cuts a signed, notarized
-release in CI with the same script (patch bump of the fork's `v0.1.x` line). v2.0.4 – v2.0.9 are not itemised here; see the
+(tags `vX.Y.Z`). The VU3ESV fork releases the same version numbers as
+upstream: CI cuts a signed, notarized release with the same script, tagged with upstream's latest version, once per upstream sync. v2.0.4 – v2.0.9 are not itemised here; see the
 [GitHub releases](https://github.com/vu2cpl/macexpert-spe/releases).
 
 ## [Unreleased] — VU3ESV fork only
 
 ### Changed
-- **Releases (VU3ESV fork): every PR merged into `main` cuts a release in CI.** The
-  `.github/workflows/release.yml` workflow bumps the patch of the latest `vX.Y.Z` tag and runs
-  `./release.sh --tag … --push --notarize` with the repo's Developer ID + notary secrets in a
-  temporary keychain, so CI artifacts are signed, notarized and stapled like a local release.
-  It triggers on push to `main` and releases only when the pushed commit belongs to a merged,
-  non-docs-only PR; *Run workflow* releases on demand.
+- **Releases (VU3ESV fork) follow upstream's version numbers.** `.github/workflows/release.yml`
+  tags the release with the newest upstream `vX.Y.Z` tag already in the fork's history (v2.0.13 after
+  this sync; the fork's own `v0.1.x` line ends at v0.1.8). It releases once per upstream version: the
+  first merged, non-docs-only PR after a sync releases it, and PRs merged while the fork already has that
+  tag don't. It runs `./release.sh --tag … --push --notarize` with the repo's Developer ID + notary
+  secrets in a temporary keychain, so CI artifacts are signed, notarized and stapled like a local
+  release. *Run workflow* releases a given version on demand.
 - The update check looks at **VU3ESV/macexpert-spe** releases (the fork's own line).
 - `release.sh`: notarytool honours `NOTARY_KEYCHAIN`.
 

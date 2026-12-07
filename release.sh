@@ -11,8 +11,8 @@
 # staple the .app and the .dmg, package the .radioplugin) entirely
 # against the local keychain.
 #
-# VU3ESV fork: .github/workflows/release.yml runs this same script in CI
-# for every merged PR. That repo does hold the Developer ID + notary
+# VU3ESV fork: .github/workflows/release.yml runs this same script in CI,
+# tagged with upstream's latest version, once per upstream sync. That repo does hold the Developer ID + notary
 # secrets; the workflow loads them into a temporary keychain and sets
 # NOTARY_KEYCHAIN, so CI output is signed and notarized like a local run.
 #
