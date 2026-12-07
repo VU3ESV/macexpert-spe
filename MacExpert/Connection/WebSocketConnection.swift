@@ -48,11 +48,13 @@ final class WebSocketConnection: NSObject, ConnectionProvider, @unchecked Sendab
     var onTuneEvent: ((TuneEvent) -> Void)?
     /// Fired when spe-remote sends a radio-config snapshot
     /// (`config_event:"radio"`) — in reply to `get_config` or after a
-    /// `set_radio_config`. Drives the radio-settings picker.
-    var onRadioConfig: ((RadioConfig) -> Void)?
+    /// `set_radio_config`. Drives the radio-settings picker. The second
+    /// value is the message's `persisted` flag (nil from older servers).
+    var onRadioConfig: ((RadioConfig, Bool?) -> Void)?
     /// Fired when the WebSocket upgrade is refused in a way retrying won't
-    /// fix — proxy login required / rejected (401), forbidden (403), or an
-    /// untrusted TLS certificate. Auto-reconnect is stopped first, so a bad
+    /// fix — proxy login required / rejected (401), forbidden (403), an
+    /// untrusted TLS certificate, or a failed TLS handshake over `wss`.
+    /// Auto-reconnect is stopped first, so a bad
     /// password can't tight-loop against the proxy.
     var onFatalError: ((ProxyError) -> Void)?
 
@@ -65,6 +67,11 @@ final class WebSocketConnection: NSObject, ConnectionProvider, @unchecked Sendab
     private var reconnectTask: Task<Void, Never>?
     private var shouldReconnect = false
     private var reconnectDelay: TimeInterval = 1.0
+    /// A message has arrived at least once on this connection object (the
+    /// view model makes a new one per Connect). A TLS-handshake failure
+    /// after that is likely transient (proxy restart, link drop mid-
+    /// handshake), so it keeps reconnecting instead of stopping.
+    private var hasEverReceived = false
     private let maxReconnectDelay: TimeInterval = 16.0
 
     init(url: URL) {
@@ -95,18 +102,24 @@ final class WebSocketConnection: NSObject, ConnectionProvider, @unchecked Sendab
     /// the amp state on open — so a refused upgrade never flashes
     /// "connected", and an attempt can't reset the reconnect backoff.
     private func open() async throws {
-        let config = URLSessionConfiguration.default
-        config.waitsForConnectivity = true
-        // Proxy credentials come only from the request's Authorization
-        // header (wss only). No credential storage, so URLSession can't
-        // answer a 401 challenge with something saved elsewhere.
-        config.urlCredentialStorage = nil
-        session = URLSession(configuration: config)
+        // One session per connection: reconnect attempts reuse it rather
+        // than leaking a new, never-invalidated URLSession each time.
+        // disconnect() invalidates it, so the next Connect starts fresh.
+        if session == nil {
+            let config = URLSessionConfiguration.default
+            config.waitsForConnectivity = true
+            // Proxy credentials come only from the request's Authorization
+            // header (wss only). No credential storage, so URLSession can't
+            // answer a 401 challenge with something saved elsewhere.
+            config.urlCredentialStorage = nil
+            session = URLSession(configuration: config)
+        }
 
         guard let ws = session?.webSocketTask(with: request) else {
             throw ConnectionError.websocketFailed("Failed to create WebSocket task")
         }
 
+        webSocketTask?.cancel(with: .goingAway, reason: nil)   // the failed attempt's task, if any
         webSocketTask = ws
         ws.resume()
 
@@ -186,12 +199,15 @@ final class WebSocketConnection: NSObject, ConnectionProvider, @unchecked Sendab
                         onConnectionChange?(true)
                     }
                 }
+                hasEverReceived = true
                 await handleMessage(message)
             } catch {
-                // A refused upgrade (401 / 403 / untrusted cert) won't
-                // fix itself: stop reconnecting and report it instead.
+                // A refused upgrade (401 / 403 / untrusted cert, or a TLS
+                // handshake that never worked) won't fix itself: stop
+                // reconnecting and report it instead.
                 if let fatal = ProxyAuth.classifyHandshakeFailure(
-                    response: ws.response, error: error, request: request) {
+                    response: ws.response, error: error, request: request),
+                   !(fatal == .tlsHandshakeFailed && hasEverReceived) {
                     shouldReconnect = false
                     onFatalError?(fatal)
                 }
@@ -232,7 +248,7 @@ final class WebSocketConnection: NSObject, ConnectionProvider, @unchecked Sendab
             // permissive AmplifierState decode.
             if let cfg = try? decoder.decode(RadioConfigMessage.self, from: data),
                cfg.configEvent == "radio" {
-                await MainActor.run { onRadioConfig?(cfg.radio) }
+                await MainActor.run { onRadioConfig?(cfg.radio, cfg.persisted) }
                 return
             }
             if let state = try? decoder.decode(AmplifierState.self, from: data) {
